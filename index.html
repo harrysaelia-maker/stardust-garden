@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#080611">
+<title>Saelia's Stardust Garden</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #080611; }
+  body { color: #f8d9ee; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  .title {
+    position: fixed; top: max(18px, env(safe-area-inset-top)); left: 0; right: 0;
+    text-align: center; pointer-events: none; letter-spacing: .18em;
+    font-size: clamp(11px, 2.5vw, 15px); color: rgba(255,220,242,.78);
+    text-shadow: 0 0 18px rgba(255,130,210,.55);
+  }
+  .hint {
+    position: fixed; left: 0; right: 0; bottom: max(20px, env(safe-area-inset-bottom));
+    text-align: center; pointer-events: none; color: rgba(235,198,228,.62);
+    font-size: 11px; letter-spacing: .12em;
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div class="title">SAELIA'S STARDUST GARDEN</div>
+<div class="hint">DRAG TO ROTATE · PINCH TO ZOOM</div>
+<script>
+(() => {
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  let W = 0, H = 0, dpr = 1, t = 0;
+  let rotY = 0, rotX = -0.10, zoom = 1;
+  const particles = [], stars = [], meteors = [];
+  const rand = (a,b) => a + Math.random()*(b-a);
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    canvas.width = Math.floor(W*dpr); canvas.height = Math.floor(H*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  addEventListener('resize', resize); resize();
+
+  // Tree body: softly scattered 3D points.
+  for (let i=0; i<2100; i++) {
+    const y = rand(-1.55, 1.55);
+    const h = (y + 1.55) / 3.1;
+    const radius = (1-h) * 1.08;
+    const a = rand(0, Math.PI*2), r = Math.sqrt(Math.random())*radius;
+    particles.push({x:Math.cos(a)*r, y, z:Math.sin(a)*r, s:rand(.65,1.65), kind:0, phase:rand(0,6.28)});
+  }
+  // Spiral ribbon.
+  for (let i=0; i<1350; i++) {
+    const q = i/1350, a = q*Math.PI*2*8.5, y=-1.53+q*3.06, r=(1-q)*1.08+.045;
+    particles.push({x:Math.cos(a)*r, y, z:Math.sin(a)*r, s:rand(.8,1.7), kind:1, phase:rand(0,6.28)});
+  }
+  // Ground rings.
+  for (let ring=0; ring<3; ring++) {
+    for (let i=0; i<260; i++) {
+      const a = i/260*Math.PI*2;
+      const r = 1.18 + ring*.13 + rand(-.018,.018);
+      particles.push({x:Math.cos(a)*r, y:-1.62-ring*.018, z:Math.sin(a)*r, s:rand(.65,1.45), kind:2, phase:rand(0,6.28)});
+    }
+  }
+  function makeStars() {
+    stars.length=0;
+    for(let i=0;i<180;i++) stars.push({x:rand(0,W), y:rand(0,H), r:rand(.45,1.55), speed:rand(3,17), phase:rand(0,6.28), drift:rand(-4,4)});
+  }
+  makeStars();
+
+  function project(p) {
+    const cy=Math.cos(rotY), sy=Math.sin(rotY);
+    let x=p.x*cy+p.z*sy, z=-p.x*sy+p.z*cy;
+    const cx=Math.cos(rotX), sx=Math.sin(rotX);
+    let y=p.y*cx-z*sx; z=p.y*sx+z*cx;
+    const cam=5.25/zoom, depth=cam-z;
+    if(depth<.5) return null;
+    const scale=Math.min(W,H)*.66/depth;
+    return {x:W/2+x*scale, y:H*.54-y*scale, scale, depth};
+  }
+
+  let pointers = new Map(), lastPoint=null, pinchStart=0, zoomStart=1;
+  canvas.addEventListener('pointerdown', e => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===1) lastPoint={x:e.clientX,y:e.clientY};
+    if(pointers.size===2) {
+      const a=[...pointers.values()];
+      pinchStart=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); zoomStart=zoom;
+    }
+  });
+  canvas.addEventListener('pointermove', e => {
+    if(!pointers.has(e.pointerId)) return;
+    const old=pointers.get(e.pointerId);
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===1 && lastPoint) {
+      rotY += (e.clientX-lastPoint.x)*.008;
+      rotX += (e.clientY-lastPoint.y)*.007;
+      rotX=Math.max(-1.35,Math.min(1.35,rotX));
+      lastPoint={x:e.clientX,y:e.clientY};
+    } else if(pointers.size===2) {
+      const a=[...pointers.values()];
+      const dist=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
+      if(pinchStart>0) zoom=Math.max(.72,Math.min(1.55,zoomStart*dist/pinchStart));
+    }
+  });
+  function pointerEnd(e){ pointers.delete(e.pointerId); lastPoint=null; if(pointers.size===1){const p=[...pointers.values()][0];lastPoint={x:p.x,y:p.y};}}
+  canvas.addEventListener('pointerup',pointerEnd);
+  canvas.addEventListener('pointercancel',pointerEnd);
+  canvas.addEventListener('wheel', e=>{e.preventDefault();zoom=Math.max(.72,Math.min(1.55,zoom*(e.deltaY<0?1.08:.92)));},{passive:false});
+
+  let meteorWait=1.4;
+  function frame() {
+    const dt=Math.min(.04, 1/60); t+=dt;
+    if(pointers.size===0) rotY+=dt*.20;
+
+    const bg=ctx.createRadialGradient(W*.5,H*.52,0,W*.5,H*.52,Math.max(W,H)*.75);
+    bg.addColorStop(0,'#171024'); bg.addColorStop(.55,'#0b0916'); bg.addColorStop(1,'#05040b');
+    ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+    // Slow drifting, twinkling stars.
+    for(const s of stars){
+      s.y+=s.speed*dt; s.x+=s.drift*dt;
+      if(s.y>H+3){s.y=-3;s.x=rand(0,W);}
+      if(s.x<-3)s.x=W+3; if(s.x>W+3)s.x=-3;
+      const a=.25+.65*(.5+.5*Math.sin(t*1.7+s.phase));
+      ctx.globalAlpha=a; ctx.fillStyle='#f6eaff';
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+
+    // Occasional shooting stars.
+    meteorWait-=dt;
+    if(meteorWait<=0){
+      meteors.push({x:rand(W*.12,W*.9),y:rand(H*.05,H*.48),vx:rand(-330,-210),vy:rand(210,330),life:1});
+      meteorWait=rand(2.2,4.8);
+    }
+    for(let i=meteors.length-1;i>=0;i--){
+      const m=meteors[i]; m.x+=m.vx*dt; m.y+=m.vy*dt; m.life-=dt*.62;
+      if(m.life<=0){meteors.splice(i,1);continue;}
+      ctx.globalAlpha=Math.max(0,m.life);
+      const g=ctx.createLinearGradient(m.x,m.y,m.x-m.vx*.18,m.y-m.vy*.18);
+      g.addColorStop(0,'rgba(255,230,250,.95)');g.addColorStop(1,'rgba(180,110,240,0)');
+      ctx.strokeStyle=g;ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(m.x,m.y);ctx.lineTo(m.x-m.vx*.18,m.y-m.vy*.18);ctx.stroke();
+      ctx.globalAlpha=1;
+    }
+
+    // Project and depth-sort the tree particles.
+    const visible=[];
+    for(const p of particles){const q=project(p);if(q && q.x>-10&&q.x<W+10&&q.y>-10&&q.y<H+10) visible.push({p,q});}
+    visible.sort((a,b)=>b.q.depth-a.q.depth);
+    for(const item of visible){
+      const {p,q}=item;
+      const pulse=.68+.32*Math.sin(t*2.1+p.phase);
+      const radius=Math.max(.65,p.s*pulse*Math.min(1.35,q.scale/95));
+      let alpha=p.kind===1?.94:(p.kind===2?.68:.72);
+      ctx.globalAlpha=alpha;
+      ctx.fillStyle=p.kind===1?'#ffb5e0':(p.kind===2?'#f58bcf':'#e9a6ef');
+      ctx.beginPath();ctx.arc(q.x,q.y,radius,0,Math.PI*2);ctx.fill();
+      if(p.kind===1 && radius>1.15){
+        ctx.globalAlpha=.12;ctx.fillStyle='#ff9bd8';ctx.beginPath();ctx.arc(q.x,q.y,radius*3.2,0,Math.PI*2);ctx.fill();
+      }
+    }
+    ctx.globalAlpha=1;
+
+    // Glowing star topper.
+    const top=project({x:0,y:1.78,z:0});
+    if(top){
+      const pulse=1+.12*Math.sin(t*3);
+      const r=Math.max(8,Math.min(16,Math.min(W,H)*.018))*pulse;
+      const glow=ctx.createRadialGradient(top.x,top.y,1,top.x,top.y,r*3);
+      glow.addColorStop(0,'rgba(255,225,250,.95)');glow.addColorStop(.25,'rgba(255,130,210,.55)');glow.addColorStop(1,'rgba(210,90,240,0)');
+      ctx.fillStyle=glow;ctx.beginPath();ctx.arc(top.x,top.y,r*3,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#fff0fa';ctx.beginPath();ctx.arc(top.x,top.y,r*.48,0,Math.PI*2);ctx.fill();
+    }
+    requestAnimationFrame(frame);
+  }
+  frame();
+})();
+</script>
+</body>
+</html>
